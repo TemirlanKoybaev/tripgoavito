@@ -99,7 +99,7 @@ func TestUseCaseCreate(t *testing.T) {
 				metrics.EXPECT().TripCreated(gomock.Any())
 			}
 
-			got, err := create.New(trips, history, txManager, metrics, logger).Create(context.Background(), in)
+			got, err := create.New(trips, history, txManager, metrics, logger, nil).Create(context.Background(), in)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Create() error = %v, want %v", err, tt.wantErr)
@@ -144,7 +144,7 @@ func TestUseCaseCreateSavesWholeTrip(t *testing.T) {
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	before := time.Now()
-	got, err := create.New(trips, history, txManager, metrics, logger).Create(context.Background(), in)
+	got, err := create.New(trips, history, txManager, metrics, logger, nil).Create(context.Background(), in)
 	after := time.Now()
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
@@ -228,7 +228,7 @@ func TestUseCaseCreateLogsOnlyAfterCommit(t *testing.T) {
 			var buf bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&buf, nil))
 
-			got, err := create.New(trips, history, txManager, metrics, logger).Create(context.Background(), newInput())
+			got, err := create.New(trips, history, txManager, metrics, logger, nil).Create(context.Background(), newInput())
 			if !errors.Is(err, tt.commitErr) {
 				t.Fatalf("Create() error = %v, want %v", err, tt.commitErr)
 			}

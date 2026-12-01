@@ -20,16 +20,21 @@ type Input struct {
 	Price          int64
 }
 
-type UseCase struct {
-	trips   tripRepository
-	history historyRepository
-	tx      txManager
-	metrics tripMetrics
-	log     *slog.Logger
+type commandRepository interface {
+	Insert(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 }
 
-func New(trips tripRepository, history historyRepository, tx txManager, metrics tripMetrics, log *slog.Logger) *UseCase {
-	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, log: log}
+type UseCase struct {
+	trips    tripRepository
+	history  historyRepository
+	tx       txManager
+	metrics  tripMetrics
+	log      *slog.Logger
+	commands commandRepository
+}
+
+func New(trips tripRepository, history historyRepository, tx txManager, metrics tripMetrics, log *slog.Logger, commands commandRepository) *UseCase {
+	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, log: log, commands: commands}
 }
 
 func (in Input) Validate() error {
@@ -54,6 +59,18 @@ func (in Input) Validate() error {
 }
 
 func (u *UseCase) Create(ctx context.Context, in Input) (*trip.Trip, error) {
+	return u.create(ctx, in, nil)
+}
+
+func (u *UseCase) CreateFromCommand(ctx context.Context, id uuid.UUID, in Input) (bool, error) {
+	if id == uuid.Nil {
+		return false, &trip.ValidationError{Message: "command_id must be a non-empty UUID"}
+	}
+	t, err := u.create(ctx, in, &id)
+	return t == nil && err == nil, err
+}
+
+func (u *UseCase) create(ctx context.Context, in Input, commandID *uuid.UUID) (*trip.Trip, error) {
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
@@ -70,7 +87,18 @@ func (u *UseCase) Create(ctx context.Context, in Input) (*trip.Trip, error) {
 		StartedAt:      time.Now().UTC().Truncate(time.Microsecond),
 	}
 
+	duplicate := false
 	err := u.tx.Do(ctx, func(ctx context.Context) error {
+		if commandID != nil {
+			inserted, err := u.commands.Insert(ctx, *commandID, t.ID)
+			if err != nil {
+				return err
+			}
+			if !inserted {
+				duplicate = true
+				return nil
+			}
+		}
 		if err := u.trips.Create(ctx, t); err != nil {
 			return err
 		}
@@ -78,6 +106,10 @@ func (u *UseCase) Create(ctx context.Context, in Input) (*trip.Trip, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if duplicate {
+		return nil, nil
 	}
 
 	// Счётчик и лог только после commit: откатанная поездка не считается созданной.

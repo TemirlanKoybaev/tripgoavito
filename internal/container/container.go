@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/config"
+	"github.com/TemirlanKoybaev/tripgoavito.git/internal/consumer/tripcommands"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/gateway/push"
 	tripgrpc "github.com/TemirlanKoybaev/tripgoavito.git/internal/grpc/trip"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/http/health"
@@ -28,6 +29,7 @@ import (
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/postgres"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/postgres/transaction"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/telemetry"
+	"github.com/TemirlanKoybaev/tripgoavito.git/internal/repository/commands"
 	historyrepo "github.com/TemirlanKoybaev/tripgoavito.git/internal/repository/history"
 	triprepo "github.com/TemirlanKoybaev/tripgoavito.git/internal/repository/trip"
 	createuc "github.com/TemirlanKoybaev/tripgoavito.git/internal/usecase/trip/create"
@@ -50,6 +52,7 @@ type Container struct {
 	push              pushConnection
 	closePush         func() error
 	eventPublisher    *kafka.Publisher
+	commandConsumer   *kafka.Consumer
 	scanner           *positions.Scanner
 	workers           *positions.Pool
 	shutdownTelemetry func(context.Context) error
@@ -122,7 +125,7 @@ func New(ctx context.Context, cfg *config.Config, lg *slog.Logger) (_ *Container
 		return nil, fmt.Errorf("register position pool gauges: %w", err)
 	}
 
-	creator := createuc.New(trips, history, txManager, metrics, lg)
+	creator := createuc.New(trips, history, txManager, metrics, lg, commands.New(c.pool, cfg.DatabaseQueryTimeout))
 	getter := getuc.New(trips)
 	finisher := finishuc.New(trips, history, txManager, metrics, lg, nil)
 	if len(cfg.BrokerBrokers) > 0 {
@@ -136,6 +139,13 @@ func New(ctx context.Context, cfg *config.Config, lg *slog.Logger) (_ *Container
 	c.GRPC, err = tripgrpc.NewTransport(tripgrpc.New(creator, getter, finisher, route), lg)
 	if err != nil {
 		return nil, fmt.Errorf("setup grpc: %w", err)
+	}
+	if len(cfg.BrokerBrokers) > 0 {
+		c.commandConsumer, err = kafka.NewConsumer(ctx, cfg.BrokerBrokers, cfg.ConsumerGroup, cfg.TripCommandsTopic, cfg.TripCommandsDLQTopic, tripcommands.New(creator), lg)
+		if err != nil {
+			c.GRPC.Stop()
+			return nil, fmt.Errorf("setup command consumer: %w", err)
+		}
 	}
 	c.scanner = positions.NewScanner(ctx, trips, c.workers, metrics, positions.NewTicker(cfg.PositionCheckInterval),
 		cfg.PositionStaleAfter, cfg.PositionScanBatchSize, lg)
@@ -181,6 +191,11 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	}
 	if err := c.workers.Shutdown(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("shutdown position workers: %w", err))
+	}
+	if c.commandConsumer != nil {
+		if err := c.commandConsumer.Shutdown(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("shutdown command consumer: %w", err))
+		}
 	}
 	return errors.Join(append(errs, c.releaseResources(ctx))...)
 }
