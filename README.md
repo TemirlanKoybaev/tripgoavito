@@ -178,6 +178,44 @@ usecase открывает транзакцию через `txManager.Do`, ре�
 
 После запуска учебного окружения создайте активную поездку и проверьте `REQUEST_POSITION` в `tripgoctl environment logs push-service`. Адреса Grafana и админки Push Service выдаёт `tripgoctl connect`. Чтобы проверить задержку, отправьте `POST` на адрес админки с телом `{"latency_ms":5000}`, а после проверки верните `{"latency_ms":0}`. [OpenAPI Push Service](contracts/openapi/push-service.openapi.yaml)
 
+## ЛР №4. gRPC и Kafka
+
+HTTP и gRPC используют одни сценарии. Сервис gRPC слушает `GRPC_ADDR` (по умолчанию `:9091`), поддерживает health check и reflection. Для `make generate` нужен `protoc`. Версии Go-генераторов закреплены в `go.mod`.
+
+| gRPC-метод | Операция |
+|---|---|
+| `CreateTrip` | Создать поездку |
+| `GetTrip` | Получить поездку |
+| `FinishTrip` | Завершить поездку |
+| `AddPosition` | Сохранить координату |
+| `ListPositions` | Получить маршрут, при необходимости с границами времени и лимитом |
+
+| Ошибка | gRPC | HTTP |
+|---|---|---|
+| Валидация | `INVALID_ARGUMENT` | 400 |
+| Поездка отсутствует | `NOT_FOUND` | 404 |
+| Поездка завершена | `FAILED_PRECONDITION` | 409 |
+| Водитель занят | `ALREADY_EXISTS` | 409 |
+| Внутренняя ошибка | `INTERNAL` | 500 |
+
+Push Service вызывается по gRPC, если задан `PUSH_GRPC_ADDR`. При пустом `PUSH_GRPC_ADDR` используется `PUSH_HTTP_URL` для окружения ЛР №3. Оба транспорта используют `PUSH_REQUEST_TIMEOUT`.
+
+| Переменная | Значение в учебном окружении |
+|---|---|
+| `BROKER_BROKERS` | Заполняет `tripgoctl`. Пустое значение отключает обмен с Kafka |
+| `TRIP_EVENTS_TOPIC` | `trip.events.v1` |
+| `TRIP_COMMANDS_TOPIC` | `trip.commands.v1` |
+| `TRIP_COMMANDS_DLQ_TOPIC` | `trip.commands.v1.dlq` |
+| `CONSUMER_GROUP` | `trip-service` |
+
+`trip.completed` публикуется с ключом `trip_id` и заголовками `event_type`, `event_id`, `content-type`. Публикация идёт после коммита, поэтому событие может потеряться при падении между коммитом и отправкой либо при ошибке брокера. Уже завершённая поездка сохраняется, а ошибка публикации видна в логах и в `tripgo.events.published`.
+
+Команды приходят с ключом `driver_id`. Внутри партиции они обрабатываются по порядку, разные партиции работают параллельно. Запись `command_id` и создание поездки выполняются в одной транзакции. Оффсет коммитится после создания, подтверждённого дубля или успешной отправки в DLQ. Если DLQ недоступен, оффсет остаётся прежним, чтобы брокер мог доставить сообщение снова.
+
+DLQ сохраняет исходные ключ и тело и добавляет `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset` и `dlq.occurred_at`. gRPC и Kafka передают W3C TraceContext через метаданные и заголовки. Консьюмер создаёт свой трейс со ссылкой на входящий контекст.
+
+После `tripgoctl environment start` и `tripgoctl connect` можно проверить сервис через `grpcurl -plaintext localhost:9091 list`. Интеграционный тест с брокером использует временные топики и запускается через `make test-integration` при заданном `BROKER_BROKERS`. Примеры команд для Redpanda Console лежат рядом с JSON-контрактами. [Контракты событий](contracts/events/README.md)
+
 ## Решения
 
 ### Уровень изоляции транзакций
