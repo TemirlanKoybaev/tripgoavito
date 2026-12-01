@@ -29,7 +29,9 @@ func TestKafkaCommandsAndEvents(t *testing.T) {
 	cfg.TripEventsTopic = prefix + ".events"
 	cfg.ConsumerGroup = prefix
 	addr := kafka.TCP(cfg.BrokerBrokers...)
-	admin := &kafka.Client{Addr: addr, Timeout: 5 * time.Second}
+	transport := &kafka.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	admin := &kafka.Client{Addr: addr, Timeout: 5 * time.Second, Transport: transport}
 	topics := []string{cfg.TripCommandsTopic, cfg.TripCommandsDLQTopic, cfg.TripEventsTopic}
 	request := &kafka.CreateTopicsRequest{}
 	for _, name := range topics {
@@ -64,7 +66,7 @@ func TestKafkaCommandsAndEvents(t *testing.T) {
 		return kafka.Message{Key: []byte(driver.String()), Value: fmt.Appendf(nil, `{"command_id":"%s","user_id":"%s","driver_id":"%s","start_point":{"latitude":1,"longitude":2},"end_point":{"latitude":3,"longitude":4},"price":99,"issued_at":"2026-12-01T10:00:00Z"}`, uuid.New(), uuid.New(), driver)}
 	}
 	valid := makeCommand(first)
-	writer := &kafka.Writer{Addr: addr, Topic: cfg.TripCommandsTopic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
+	writer := &kafka.Writer{Transport: transport, Addr: addr, Topic: cfg.TripCommandsTopic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	t.Cleanup(func() {
 		if err := writer.Close(); err != nil {
 			t.Error(err)
@@ -76,7 +78,7 @@ func TestKafkaCommandsAndEvents(t *testing.T) {
 	if err := writer.WriteMessages(ctx, valid, valid, broken, makeCommand(second)); err != nil {
 		t.Fatal(err)
 	}
-	dlq := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.BrokerBrokers, Topic: cfg.TripCommandsDLQTopic, ReadLagInterval: -1})
+	dlq := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.BrokerBrokers, Topic: cfg.TripCommandsDLQTopic, ReadLagInterval: -1, MaxWait: 250 * time.Millisecond, ReadBatchTimeout: 500 * time.Millisecond})
 	t.Cleanup(func() { _ = dlq.Close() })
 	msg, err := dlq.FetchMessage(ctx)
 	if err != nil || string(msg.Value) != string(broken.Value) {
@@ -103,7 +105,7 @@ func TestKafkaCommandsAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestJSON[api.Trip](t, c.Server.Handler, http.MethodPost, "/api/v1/trips/"+id.String()+"/finish", nil, http.StatusOK)
-	events := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.BrokerBrokers, Topic: cfg.TripEventsTopic, ReadLagInterval: -1})
+	events := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.BrokerBrokers, Topic: cfg.TripEventsTopic, ReadLagInterval: -1, MaxWait: 250 * time.Millisecond, ReadBatchTimeout: 500 * time.Millisecond})
 	t.Cleanup(func() { _ = events.Close() })
 	event, err := events.FetchMessage(ctx)
 	if err != nil {

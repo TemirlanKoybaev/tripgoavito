@@ -28,6 +28,7 @@ type commandHandler interface {
 type Consumer struct {
 	brokers      []string
 	group        *kafka.ConsumerGroup
+	transport    *kafka.Transport
 	dlq          *kafka.Writer
 	dlqTopic     string
 	handler      commandHandler
@@ -57,17 +58,19 @@ func NewConsumer(ctx context.Context, brokers []string, groupID, topic, dlq stri
 	}
 	group, err := kafka.NewConsumerGroup(kafka.ConsumerGroupConfig{
 		ID: groupID, Brokers: brokers, Topics: []string{topic},
-		StartOffset: kafka.FirstOffset, Timeout: 3 * time.Second, WatchPartitionChanges: true,
+		StartOffset: kafka.FirstOffset, Timeout: time.Second, WatchPartitionChanges: true,
 	})
 	if err != nil {
 		return nil, err
 	}
 	processing, force := context.WithCancel(ctx)
 	intake, cancel := context.WithCancel(processing)
+	transport := &kafka.Transport{}
 	c := &Consumer{
-		brokers: brokers, group: group, dlqTopic: dlq, handler: handler, consumed: consumed, duration: duration, log: log,
+		transport: transport,
+		brokers:   brokers, group: group, dlqTopic: dlq, handler: handler, consumed: consumed, duration: duration, log: log,
 		cancel: cancel, force: force, done: make(chan struct{}),
-		dlq: &kafka.Writer{Addr: kafka.TCP(brokers...), Balancer: &kafka.Hash{}, MaxAttempts: 1, BatchSize: 1, RequiredAcks: kafka.RequireAll, WriteTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second},
+		dlq: &kafka.Writer{Transport: transport, Addr: kafka.TCP(brokers...), Balancer: &kafka.Hash{}, MaxAttempts: 1, BatchSize: 1, RequiredAcks: kafka.RequireAll, WriteTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second},
 	}
 	c.registration, err = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		var backlog int64
@@ -86,6 +89,7 @@ func NewConsumer(ctx context.Context, brokers []string, groupID, topic, dlq stri
 
 func (c *Consumer) run(intake, processing context.Context) {
 	defer close(c.done)
+	defer c.transport.CloseIdleConnections()
 	defer c.force()
 	defer func() {
 		if err := errors.Join(c.group.Close(), c.dlq.Close(), c.registration.Unregister()); err != nil {
@@ -149,7 +153,7 @@ func (c *Consumer) runGeneration(intake, processing, generation context.Context,
 func (c *Consumer) partition(fetch, processing context.Context, gen *kafka.Generation, topic string, part kafka.PartitionAssignment, slots chan struct{}) error {
 	reader := kafka.NewReader(kafka.ReaderConfig{
 		Brokers: c.brokers, Topic: topic, Partition: part.ID, ReadLagInterval: -1,
-		Dialer: &kafka.Dialer{Timeout: 3 * time.Second}, QueueCapacity: 16, MaxAttempts: 1,
+		Dialer: &kafka.Dialer{Timeout: 3 * time.Second}, QueueCapacity: 16, MaxAttempts: 1, MaxWait: 250 * time.Millisecond, ReadBatchTimeout: 500 * time.Millisecond,
 	})
 	defer func() { _ = reader.Close() }()
 	if err := reader.SetOffset(part.Offset); err != nil {

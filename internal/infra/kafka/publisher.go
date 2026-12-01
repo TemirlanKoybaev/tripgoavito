@@ -22,6 +22,7 @@ import (
 const completedType = "trip.completed"
 
 type Publisher struct {
+	transport *kafka.Transport
 	writer    *kafka.Writer
 	topic     string
 	published metric.Int64Counter
@@ -39,9 +40,11 @@ func NewPublisher(brokers []string, topic string, log *slog.Logger) (*Publisher,
 	if err != nil {
 		return nil, err
 	}
+	transport := &kafka.Transport{}
 	return &Publisher{
-		writer: &kafka.Writer{Addr: kafka.TCP(brokers...), Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, MaxAttempts: 1, BatchSize: 1, WriteTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second},
-		topic:  topic, published: published, duration: duration, log: log,
+		transport: transport,
+		writer:    &kafka.Writer{Transport: transport, Addr: kafka.TCP(brokers...), Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, MaxAttempts: 1, BatchSize: 1, WriteTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second},
+		topic:     topic, published: published, duration: duration, log: log,
 	}, nil
 }
 
@@ -98,4 +101,4 @@ func (p *Publisher) TripCompleted(ctx context.Context, t *trip.Trip) {
 	p.duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attribute.String("messaging.destination.name", p.topic)))
 }
 
-func (p *Publisher) Close() error { return p.writer.Close() }
+func (p *Publisher) Close() error { defer p.transport.CloseIdleConnections(); return p.writer.Close() }
