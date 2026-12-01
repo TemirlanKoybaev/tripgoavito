@@ -37,6 +37,7 @@ func integrationConfig(t *testing.T, pushHandler http.HandlerFunc) *config.Confi
 	t.Helper()
 	push := httptest.NewServer(pushHandler)
 	t.Cleanup(push.Close)
+	t.Setenv("PUSH_GRPC_ADDR", "")
 	t.Setenv("PUSH_HTTP_URL", push.URL)
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

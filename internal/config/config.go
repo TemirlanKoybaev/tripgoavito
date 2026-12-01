@@ -33,6 +33,7 @@ type Config struct {
 	PositionQueueSize     int
 	PositionScanBatchSize int
 	PushHTTPURL           *url.URL
+	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
 }
 
@@ -116,7 +117,11 @@ func Load() (*Config, error) {
 		*c.dst = n
 	}
 
+	cfg.PushGRPCAddr = os.Getenv("PUSH_GRPC_ADDR")
 	raw := os.Getenv("PUSH_HTTP_URL")
+	if raw == "" && cfg.PushGRPCAddr != "" {
+		return cfg, nil
+	}
 	if raw == "" {
 		return nil, fmt.Errorf("PUSH_HTTP_URL is required")
 	}

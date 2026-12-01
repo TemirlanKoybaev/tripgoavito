@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
@@ -37,11 +38,16 @@ import (
 
 const telemetryErrorLogEvery = 30 * time.Second
 
+type pushConnection interface {
+	RequestPosition(context.Context, uuid.UUID, uuid.UUID) error
+}
+
 type Container struct {
 	Server            *http.Server
 	GRPC              *grpc.Server
 	pool              *pgxpool.Pool
-	push              *push.Client
+	push              pushConnection
+	closePush         func() error
 	scanner           *positions.Scanner
 	workers           *positions.Pool
 	shutdownTelemetry func(context.Context) error
@@ -71,9 +77,19 @@ func New(ctx context.Context, cfg *config.Config, lg *slog.Logger) (_ *Container
 		}
 	}()
 
-	c.push, err = push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("setup push: %w", err)
+	if cfg.PushGRPCAddr != "" {
+		client, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("setup push: %w", err)
+		}
+		c.push, c.closePush = client, client.Close
+	} else {
+		client, err := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("setup push: %w", err)
+		}
+		c.push = client
+		c.closePush = func() error { client.CloseIdleConnections(); return nil }
 	}
 
 	c.pool, err = postgres.Connect(
@@ -162,8 +178,10 @@ func (c *Container) Shutdown(ctx context.Context) error {
 
 func (c *Container) releaseResources(ctx context.Context) error {
 	c.releaseOnce.Do(func() {
-		if c.push != nil {
-			c.push.CloseIdleConnections()
+		if c.closePush != nil {
+			if err := c.closePush(); err != nil {
+				c.log.WarnContext(ctx, "close push connection", slog.Any("error", err))
+			}
 		}
 		// Финальный сбор метрик читает tripgo.trips.active из PostgreSQL.
 		// Закрытие пула может ждать возврата соединений, поэтому ожидание ограничивает ctx.

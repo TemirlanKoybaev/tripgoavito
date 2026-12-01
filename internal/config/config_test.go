@@ -150,5 +150,6 @@ func setPositionTestEnv(t *testing.T) {
 	} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("PUSH_GRPC_ADDR", "")
 	t.Setenv(pushURLEnv, defaultPushURL)
 }
