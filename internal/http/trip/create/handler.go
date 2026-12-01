@@ -5,7 +5,6 @@ import (
 
 	"github.com/TemirlanKoybaev/tripgoavito.git/api"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/http/response"
-	createuc "github.com/TemirlanKoybaev/tripgoavito.git/internal/usecase/trip/create"
 )
 
 type Handler struct {
@@ -22,15 +21,7 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request, _ api.CreateTri
 		return err
 	}
 
-	t, err := h.usecase.Create(r.Context(), createuc.Input{
-		UserID:         body.UserId,
-		DriverID:       body.DriverId,
-		StartLatitude:  body.StartPoint.Latitude,
-		StartLongitude: body.StartPoint.Longitude,
-		EndLatitude:    body.EndPoint.Latitude,
-		EndLongitude:   body.EndPoint.Longitude,
-		Price:          body.Price,
-	})
+	t, err := h.usecase.Create(r.Context(), createInput(body))
 	if err != nil {
 		return err
 	}

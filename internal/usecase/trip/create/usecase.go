@@ -32,7 +32,31 @@ func New(trips tripRepository, history historyRepository, tx txManager, metrics 
 	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, log: log}
 }
 
+func (in Input) Validate() error {
+	if in.UserID == uuid.Nil || in.DriverID == uuid.Nil {
+		return &trip.ValidationError{Message: "user_id and driver_id must be non-empty UUIDs"}
+	}
+	if in.Price < 0 {
+		return &trip.ValidationError{Message: "price must be >= 0"}
+	}
+	for _, point := range []struct {
+		name     string
+		lat, lon float64
+	}{{"start_point", in.StartLatitude, in.StartLongitude}, {"end_point", in.EndLatitude, in.EndLongitude}} {
+		if !(point.lat >= -90 && point.lat <= 90) {
+			return &trip.ValidationError{Message: point.name + ".latitude must be between -90 and 90"}
+		}
+		if !(point.lon >= -180 && point.lon <= 180) {
+			return &trip.ValidationError{Message: point.name + ".longitude must be between -180 and 180"}
+		}
+	}
+	return nil
+}
+
 func (u *UseCase) Create(ctx context.Context, in Input) (*trip.Trip, error) {
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
 	t := &trip.Trip{
 		ID:             uuid.New(),
 		UserID:         in.UserID,

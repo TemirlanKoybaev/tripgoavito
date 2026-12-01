@@ -10,6 +10,7 @@ import (
 
 type Config struct {
 	HTTPAddr              string
+	GRPCAddr              string
 	LogLevel              string
 	ServiceName           string
 	ServiceVersion        string
@@ -38,6 +39,7 @@ type Config struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		HTTPAddr:       getEnv("HTTP_ADDR", ":8080"),
+		GRPCAddr:       getEnv("GRPC_ADDR", ":9091"),
 		LogLevel:       getEnv("LOG_LEVEL", "info"),
 		ServiceName:    getEnv("OTEL_SERVICE_NAME", "trip-service"),
 		ServiceVersion: getEnv("SERVICE_VERSION", "dev"),

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/joho/godotenv"
+	"google.golang.org/grpc"
 
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/config"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/container"
@@ -53,7 +55,19 @@ func serve(cfg *config.Config, lg *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("container: %w", err)
 	}
-	serverErr := make(chan error, 1)
+	listener, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		return errors.Join(fmt.Errorf("listen grpc: %w", err), c.Shutdown(ctx))
+	}
+	serverErr := make(chan error, 2)
+	go func() {
+		lg.Info("grpc server starting", slog.String("addr", cfg.GRPCAddr))
+		if err := c.GRPC.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			serverErr <- fmt.Errorf("grpc server: %w", err)
+		}
+	}()
 	go func() {
 		lg.Info("http server starting", slog.String("addr", cfg.HTTPAddr))
 		if err := c.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

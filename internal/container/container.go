@@ -11,9 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"google.golang.org/grpc"
 
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/config"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/gateway/push"
+	tripgrpc "github.com/TemirlanKoybaev/tripgoavito.git/internal/grpc/trip"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/http/health"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/http/middleware"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/http/router"
@@ -37,6 +39,7 @@ const telemetryErrorLogEvery = 30 * time.Second
 
 type Container struct {
 	Server            *http.Server
+	GRPC              *grpc.Server
 	pool              *pgxpool.Pool
 	push              *push.Client
 	scanner           *positions.Scanner
@@ -100,16 +103,19 @@ func New(ctx context.Context, cfg *config.Config, lg *slog.Logger) (_ *Container
 	if err := metrics.RegisterPositionPool(c.workers); err != nil {
 		return nil, fmt.Errorf("register position pool gauges: %w", err)
 	}
+
+	creator := createuc.New(trips, history, txManager, metrics, lg)
+	getter := getuc.New(trips)
+	finisher := finishuc.New(trips, history, txManager, metrics, lg)
+	route := positionsuc.New(trips, txManager, metrics, c.workers, time.Now)
+	c.GRPC, err = tripgrpc.NewTransport(tripgrpc.New(creator, getter, finisher, route), lg)
+	if err != nil {
+		return nil, fmt.Errorf("setup grpc: %w", err)
+	}
 	c.scanner = positions.NewScanner(ctx, trips, c.workers, metrics, positions.NewTicker(cfg.PositionCheckInterval),
 		cfg.PositionStaleAfter, cfg.PositionScanBatchSize, lg)
-
-	createHandler := createhttp.New(createuc.New(trips, history, txManager, metrics, lg))
-	getHandler := gethttp.New(getuc.New(trips))
-	finishHandler := finishhttp.New(finishuc.New(trips, history, txManager, metrics, lg))
-	positionsHandler := positionshttp.New(positionsuc.New(trips, txManager, metrics, c.workers, time.Now))
-	healthHandler := health.New(c.pool, cfg.DatabaseQueryTimeout)
-
-	handler := router.New(createHandler, getHandler, finishHandler, positionsHandler, healthHandler, lg).Handler()
+	handler := router.New(createhttp.New(creator), gethttp.New(getter), finishhttp.New(finisher),
+		positionshttp.New(route), health.New(c.pool, cfg.DatabaseQueryTimeout), lg).Handler()
 
 	c.Server = &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -133,10 +139,18 @@ func withHTTPMiddleware(handler http.Handler, metrics *telemetry.Metrics, lg *sl
 // Shutdown проводит все этапы остановки в рамках дедлайна ctx.
 func (c *Container) Shutdown(ctx context.Context) error {
 	var errs []error
+	grpcDone := make(chan struct{})
+	go func() { c.GRPC.GracefulStop(); close(grpcDone) }()
 	if err := c.Server.Shutdown(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("shutdown HTTP: %w", err), c.Server.Close())
 	}
 	c.log.InfoContext(ctx, "http server stopped")
+	select {
+	case <-grpcDone:
+	case <-ctx.Done():
+		c.GRPC.Stop()
+		errs = append(errs, fmt.Errorf("shutdown grpc: %w", ctx.Err()))
+	}
 	if err := c.scanner.Shutdown(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("shutdown position scanner: %w", err))
 	}

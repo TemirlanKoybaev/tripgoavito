@@ -7,10 +7,9 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/TemirlanKoybaev/tripgoavito.git/api"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/domain/trip"
+	createuc "github.com/TemirlanKoybaev/tripgoavito.git/internal/usecase/trip/create"
 )
 
 const maxBodyBytes = 1 << 20
@@ -54,16 +53,7 @@ func decode(w http.ResponseWriter, r *http.Request) (api.TripData, error) {
 		return body, invalid("invalid body: %v", err)
 	}
 
-	if body.UserId == uuid.Nil || body.DriverId == uuid.Nil {
-		return body, invalid("user_id and driver_id must be non-empty UUIDs")
-	}
-	if body.Price < 0 {
-		return body, invalid("price must be >= 0")
-	}
-	if err := validatePoint("start_point", body.StartPoint); err != nil {
-		return body, err
-	}
-	if err := validatePoint("end_point", body.EndPoint); err != nil {
+	if err := createInput(body).Validate(); err != nil {
 		return body, err
 	}
 
@@ -74,12 +64,10 @@ func isMissing(v json.RawMessage) bool {
 	return len(v) == 0 || bytes.Equal(bytes.TrimSpace(v), []byte("null"))
 }
 
-func validatePoint(name string, c api.Coordinates) error {
-	if c.Latitude < -90 || c.Latitude > 90 {
-		return invalid("%s.latitude must be between -90 and 90", name)
+func createInput(body api.TripData) createuc.Input {
+	return createuc.Input{
+		UserID: body.UserId, DriverID: body.DriverId, Price: body.Price,
+		StartLatitude: body.StartPoint.Latitude, StartLongitude: body.StartPoint.Longitude,
+		EndLatitude: body.EndPoint.Latitude, EndLongitude: body.EndPoint.Longitude,
 	}
-	if c.Longitude < -180 || c.Longitude > 180 {
-		return invalid("%s.longitude must be between -180 and 180", name)
-	}
-	return nil
 }
