@@ -10,16 +10,21 @@ import (
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/domain/trip"
 )
 
-type UseCase struct {
-	trips   tripRepository
-	history historyRepository
-	tx      txManager
-	metrics tripMetrics
-	log     *slog.Logger
+type completionPublisher interface {
+	TripCompleted(context.Context, *trip.Trip)
 }
 
-func New(trips tripRepository, history historyRepository, tx txManager, metrics tripMetrics, log *slog.Logger) *UseCase {
-	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, log: log}
+type UseCase struct {
+	trips     tripRepository
+	history   historyRepository
+	tx        txManager
+	metrics   tripMetrics
+	log       *slog.Logger
+	publisher completionPublisher
+}
+
+func New(trips tripRepository, history historyRepository, tx txManager, metrics tripMetrics, log *slog.Logger, publisher completionPublisher) *UseCase {
+	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, log: log, publisher: publisher}
 }
 
 func (u *UseCase) Finish(ctx context.Context, id uuid.UUID) (*trip.Trip, error) {
@@ -54,5 +59,8 @@ func (u *UseCase) Finish(ctx context.Context, id uuid.UUID) (*trip.Trip, error) 
 	// Счётчик и лог только после commit: откатанное завершение не считается.
 	u.metrics.TripCompleted(ctx)
 	u.log.InfoContext(ctx, "trip completed", slog.String("trip_id", result.ID.String()))
+	if u.publisher != nil {
+		u.publisher.TripCompleted(ctx, result)
+	}
 	return result, nil
 }

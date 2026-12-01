@@ -113,7 +113,7 @@ func TestUseCaseFinish(t *testing.T) {
 				metrics.EXPECT().TripCompleted(gomock.Any())
 			}
 
-			got, err := finish.New(trips, history, txManager, metrics, logger).Finish(context.Background(), id)
+			got, err := finish.New(trips, history, txManager, metrics, logger, nil).Finish(context.Background(), id)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Finish() error = %v, want %v", err, tt.wantErr)
@@ -183,7 +183,7 @@ func TestUseCaseFinishLogsOnlyAfterCommit(t *testing.T) {
 			var buf bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&buf, nil))
 
-			_, err := finish.New(trips, history, txManager, metrics, logger).Finish(context.Background(), id)
+			_, err := finish.New(trips, history, txManager, metrics, logger, nil).Finish(context.Background(), id)
 			if !errors.Is(err, tt.commitErr) {
 				t.Fatalf("Finish() error = %v, want %v", err, tt.commitErr)
 			}

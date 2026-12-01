@@ -24,6 +24,7 @@ import (
 	finishhttp "github.com/TemirlanKoybaev/tripgoavito.git/internal/http/trip/finish"
 	gethttp "github.com/TemirlanKoybaev/tripgoavito.git/internal/http/trip/get"
 	positionshttp "github.com/TemirlanKoybaev/tripgoavito.git/internal/http/trip/positions"
+	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/kafka"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/postgres"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/postgres/transaction"
 	"github.com/TemirlanKoybaev/tripgoavito.git/internal/infra/telemetry"
@@ -48,6 +49,7 @@ type Container struct {
 	pool              *pgxpool.Pool
 	push              pushConnection
 	closePush         func() error
+	eventPublisher    *kafka.Publisher
 	scanner           *positions.Scanner
 	workers           *positions.Pool
 	shutdownTelemetry func(context.Context) error
@@ -122,7 +124,14 @@ func New(ctx context.Context, cfg *config.Config, lg *slog.Logger) (_ *Container
 
 	creator := createuc.New(trips, history, txManager, metrics, lg)
 	getter := getuc.New(trips)
-	finisher := finishuc.New(trips, history, txManager, metrics, lg)
+	finisher := finishuc.New(trips, history, txManager, metrics, lg, nil)
+	if len(cfg.BrokerBrokers) > 0 {
+		c.eventPublisher, err = kafka.NewPublisher(cfg.BrokerBrokers, cfg.TripEventsTopic, lg)
+		if err != nil {
+			return nil, fmt.Errorf("setup event publisher: %w", err)
+		}
+		finisher = finishuc.New(trips, history, txManager, metrics, lg, c.eventPublisher)
+	}
 	route := positionsuc.New(trips, txManager, metrics, c.workers, time.Now)
 	c.GRPC, err = tripgrpc.NewTransport(tripgrpc.New(creator, getter, finisher, route), lg)
 	if err != nil {
@@ -187,6 +196,11 @@ func (c *Container) releaseResources(ctx context.Context) error {
 		// Закрытие пула может ждать возврата соединений, поэтому ожидание ограничивает ctx.
 		go func() {
 			defer close(c.released)
+			if c.eventPublisher != nil {
+				if err := c.eventPublisher.Close(); err != nil {
+					c.log.WarnContext(ctx, "close event publisher", slog.Any("error", err))
+				}
+			}
 			if err := c.shutdownTelemetry(ctx); err != nil {
 				c.log.WarnContext(ctx, "shutdown telemetry", slog.Any("error", err))
 			}

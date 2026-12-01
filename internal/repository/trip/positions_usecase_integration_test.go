@@ -67,7 +67,7 @@ func TestPositionWaitsForConcurrentFinish(t *testing.T) {
 	if err := e.trips.Create(ctx, tr); err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	finishTrip := finish.New(e.trips, e.history, e.tx, discardFinishMetrics{}, slog.New(slog.DiscardHandler))
+	finishTrip := finish.New(e.trips, e.history, e.tx, discardFinishMetrics{}, slog.New(slog.DiscardHandler), nil)
 	savePosition := positions.New(e.trips, e.tx, nil, nil, time.Now)
 	saved := make(chan error, 1)
 

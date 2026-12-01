@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,6 +36,11 @@ type Config struct {
 	PushHTTPURL           *url.URL
 	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
+	BrokerBrokers         []string
+	TripEventsTopic       string
+	TripCommandsTopic     string
+	TripCommandsDLQTopic  string
+	ConsumerGroup         string
 }
 
 func Load() (*Config, error) {
@@ -116,6 +122,16 @@ func Load() (*Config, error) {
 		}
 		*c.dst = n
 	}
+
+	for broker := range strings.SplitSeq(os.Getenv("BROKER_BROKERS"), ",") {
+		if broker = strings.TrimSpace(broker); broker != "" {
+			cfg.BrokerBrokers = append(cfg.BrokerBrokers, broker)
+		}
+	}
+	cfg.TripEventsTopic = getEnv("TRIP_EVENTS_TOPIC", "trip.events.v1")
+	cfg.TripCommandsTopic = getEnv("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
+	cfg.TripCommandsDLQTopic = getEnv("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")
+	cfg.ConsumerGroup = getEnv("CONSUMER_GROUP", "trip-service")
 
 	cfg.PushGRPCAddr = os.Getenv("PUSH_GRPC_ADDR")
 	raw := os.Getenv("PUSH_HTTP_URL")
